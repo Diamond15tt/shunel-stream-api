@@ -64,7 +64,7 @@ async function resolveAudioUrl(videoId, forceRefresh = false) {
       '--no-warnings',
       `https://www.youtube.com/watch?v=${videoId}`
     ],
-    { timeout: 20000 }
+    { timeout: 25000 }
   );
 
   const directUrl = stdout.trim().split('\n')[0];
@@ -90,7 +90,9 @@ app.get('/api/resolve', async (req, res) => {
     await resolveAudioUrl(req.query.id);
     res.json({ ok: true });
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    const details = (err.stderr || err.message || '').trim();
+    console.error('Resolve error:', details);
+    res.status(400).json({ error: err.message, details });
   }
 });
 
@@ -145,8 +147,10 @@ app.get('/api/stream', async (req, res) => {
     });
     nodeStream.pipe(res);
   } catch (err) {
+    const details = (err.stderr || err.message || '').trim();
+    console.error('Stream error:', details);
     if (err.name !== 'AbortError' && !res.headersSent) {
-      res.status(500).json({ error: 'Error al transmitir el audio' });
+      res.status(500).json({ error: 'Error al transmitir el audio', details });
     }
   }
 });
