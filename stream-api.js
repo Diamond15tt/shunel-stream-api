@@ -4,11 +4,6 @@
  *
  * Dependencias npm: express, cors
  * Binario requerido en el sistema: yt-dlp
- *
- * Endpoints:
- *  - GET /health           -> Verificación de estado
- *  - GET /api/resolve?id=  -> Precarga en caché la URL directa de audio (.m4a)
- *  - GET /api/stream?id=   -> Proxy de audio con soporte estricto de Range (206) para iOS Safari
  */
 
 import express from 'express';
@@ -29,7 +24,7 @@ app.use(
   })
 );
 
-// Caché en memoria de URLs resueltas (las URLs de googlevideo expiran en ~6h; refrescamos a las 2h)
+// Caché en memoria de URLs resueltas (refrescamos cada 2 horas)
 const urlCache = new Map();
 const CACHE_TTL_MS = 2 * 60 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 500;
@@ -42,6 +37,17 @@ function pruneCacheIfNeeded() {
   if (urlCache.size < MAX_CACHE_ENTRIES) return;
   const oldestKey = urlCache.keys().next().value;
   if (oldestKey) urlCache.delete(oldestKey);
+}
+
+function formatExecError(err) {
+  return {
+    message: err.message,
+    code: err.code ?? null,
+    killed: Boolean(err.killed),
+    signal: err.signal ?? null,
+    stderr: (err.stderr || '').trim(),
+    stdout: (err.stdout || '').trim()
+  };
 }
 
 async function resolveAudioUrl(videoId, forceRefresh = false) {
@@ -62,9 +68,10 @@ async function resolveAudioUrl(videoId, forceRefresh = false) {
       '-g',
       '--no-playlist',
       '--no-warnings',
+      '--extractor-args', 'youtube:player_client=android_vr,ios,web',
       `https://www.youtube.com/watch?v=${videoId}`
     ],
-    { timeout: 25000 }
+    { timeout: 60000 }
   );
 
   const directUrl = stdout.trim().split('\n')[0];
@@ -90,7 +97,7 @@ app.get('/api/resolve', async (req, res) => {
     await resolveAudioUrl(req.query.id);
     res.json({ ok: true });
   } catch (err) {
-    const details = (err.stderr || err.message || '').trim();
+    const details = formatExecError(err);
     console.error('Resolve error:', details);
     res.status(400).json({ error: err.message, details });
   }
@@ -117,7 +124,6 @@ app.get('/api/stream', async (req, res) => {
       signal: controller.signal
     });
 
-    // Si la URL cacheada caducó o fue rechazada, refresca una vez
     if (upstream.status === 403 || upstream.status === 410) {
       audioUrl = await resolveAudioUrl(videoId, true);
       upstream = await fetch(audioUrl, {
@@ -147,7 +153,7 @@ app.get('/api/stream', async (req, res) => {
     });
     nodeStream.pipe(res);
   } catch (err) {
-    const details = (err.stderr || err.message || '').trim();
+    const details = formatExecError(err);
     console.error('Stream error:', details);
     if (err.name !== 'AbortError' && !res.headersSent) {
       res.status(500).json({ error: 'Error al transmitir el audio', details });
