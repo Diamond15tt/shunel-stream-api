@@ -4,10 +4,12 @@
  *
  * Dependencias npm: express, cors
  * Binario requerido en el sistema: yt-dlp
+ * Opcional (recomendado en Render): Secret File /etc/secrets/cookies.txt
  */
 
 import express from 'express';
 import cors from 'cors';
+import fs from 'node:fs';
 import { execFile } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { promisify } from 'node:util';
@@ -16,6 +18,7 @@ const execFileAsync = promisify(execFile);
 const app = express();
 const PORT = process.env.PORT || 3000;
 const YT_DLP_BIN = process.env.YT_DLP_PATH || 'yt-dlp';
+const COOKIES_PATH = process.env.COOKIES_PATH || '/etc/secrets/cookies.txt';
 
 app.use(
   cors({
@@ -60,19 +63,20 @@ async function resolveAudioUrl(videoId, forceRefresh = false) {
     return cached.url;
   }
 
-  // m4a (AAC) ofrece la mejor compatibilidad con iOS Safari y reproducción en segundo plano
-  const { stdout } = await execFileAsync(
-    YT_DLP_BIN,
-    [
-      '-f', 'bestaudio[ext=m4a]/bestaudio',
-      '-g',
-      '--no-playlist',
-      '--no-warnings',
-      '--extractor-args', 'youtube:player_client=android_vr,ios,web',
-      `https://www.youtube.com/watch?v=${videoId}`
-    ],
-    { timeout: 60000 }
-  );
+  const args = [
+    '-f', 'bestaudio[ext=m4a]/bestaudio',
+    '-g',
+    '--no-playlist'
+  ];
+
+  // Si existe /etc/secrets/cookies.txt en Render, se usa automáticamente
+  if (fs.existsSync(COOKIES_PATH)) {
+    args.push('--cookies', COOKIES_PATH);
+  }
+
+  args.push(`https://www.youtube.com/watch?v=${videoId}`);
+
+  const { stdout } = await execFileAsync(YT_DLP_BIN, args, { timeout: 60000 });
 
   const directUrl = stdout.trim().split('\n')[0];
   if (!directUrl) {
@@ -89,7 +93,11 @@ async function resolveAudioUrl(videoId, forceRefresh = false) {
 }
 
 app.get('/health', (_req, res) => {
-  res.json({ ok: true, cachedTracks: urlCache.size });
+  res.json({
+    ok: true,
+    cachedTracks: urlCache.size,
+    cookiesLoaded: fs.existsSync(COOKIES_PATH)
+  });
 });
 
 app.get('/api/resolve', async (req, res) => {
